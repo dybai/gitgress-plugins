@@ -98,4 +98,45 @@ describe('buildBlameHoverMarkdown', () => {
     expect(md).not.toContain('\\$\\(git\\-commit\\)');
     expect(md).not.toContain('\\$\\(copy\\)');
   });
+
+  it('renders a note-only card without stats or command links when uncommitted', () => {
+    const md = buildBlameHoverMarkdown({
+      commitId: '0'.repeat(40),
+      authorName: 'You',
+      // Brief says 1000 here, but authorTimeUnix is seconds while nowMs is
+      // milliseconds; 1 s vs 6000 ms is exactly 5 s apart, which is what the
+      // assertion below ("5 seconds ago") requires.
+      authorTimeUnix: 1,
+      summary: 'Uncommitted changes',
+      fullMessage: 'Uncommitted changes',
+      additions: 0,
+      deletions: 0,
+      nowMs: 6000,
+      locale: 'en',
+      uncommitted: true,
+    });
+    expect(md).toContain('**Uncommitted changes**');
+    expect(md).toContain('This change has not been committed yet.');
+    expect(md).toContain('You, 5 seconds ago');
+    expect(md).not.toContain('command:');
+    expect(md).not.toContain('+0 −0');
+    expect(md).not.toContain('$(git-commit)');
+  });
+
+  it('keeps the full card with stats and links when uncommitted is omitted', () => {
+    const md = buildBlameHoverMarkdown({
+      commitId: 'f'.repeat(40),
+      authorName: 'dybai',
+      authorTimeUnix: 1000,
+      summary: 's',
+      fullMessage: 's',
+      additions: 0,
+      deletions: 0,
+      nowMs: 6000,
+      locale: 'en',
+    });
+    expect(md).toContain('+0 −0');
+    expect(md).toContain('command:gitgress.revealFromBlame');
+    expect(md).toContain('command:gitgress.copyBlameHash');
+  });
 });

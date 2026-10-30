@@ -10,6 +10,8 @@ export type BlameHoverMarkdownInput = {
   deletions: number;
   nowMs: number;
   locale: string;
+  /** True when the line has no real commit yet (zero-SHA virtual commit). */
+  uncommitted?: boolean;
 };
 
 function commandLink(command: string, commitId: string): string {
@@ -32,7 +34,25 @@ export function buildBlameHoverMarkdown(input: BlameHoverMarkdownInput): string 
     deletions,
     nowMs,
     locale,
+    uncommitted,
   } = input;
+
+  if (uncommitted === true) {
+    const footer = `${authorName}, ${formatBlameRelativeTime(
+      authorTimeUnix,
+      nowMs,
+      locale,
+    )} (${formatBlameFullDate(authorTimeUnix, locale)})`;
+    const note: string[] = [];
+    note.push('**Uncommitted changes**');
+    note.push('');
+    note.push('This change has not been committed yet.');
+    note.push('');
+    note.push('---');
+    note.push('');
+    note.push(escapeMarkdownText(footer));
+    return note.join('\n');
+  }
 
   const body = fullMessage.trim() !== '' ? fullMessage.trim() : summary;
   const bodyLines = body.split('\n');
