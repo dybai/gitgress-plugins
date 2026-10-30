@@ -34,7 +34,11 @@ export class BlameHoverProvider implements vscode.HoverProvider {
     if (repoRoot === null) {
       return null;
     }
-    const details = await this.deps.commitDetails(repoRoot, blame.commitId);
+    // The zero-SHA virtual commit has nothing for `git show` to reveal;
+    // skip the subprocess and render the note-only card directly.
+    const details = blame.uncommitted
+      ? null
+      : await this.deps.commitDetails(repoRoot, blame.commitId);
     const markdown = buildBlameHoverMarkdown({
       commitId: blame.commitId,
       authorName: blame.authorName,
@@ -45,6 +49,7 @@ export class BlameHoverProvider implements vscode.HoverProvider {
       deletions: details?.deletions ?? 0,
       nowMs: this.nowMs(),
       locale: this.deps.getLocale(),
+      uncommitted: blame.uncommitted,
     });
     const markdownString = new vscode.MarkdownString(markdown, true);
     markdownString.isTrusted = true;
