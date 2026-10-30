@@ -42,13 +42,13 @@ All notable changes to GitGress are documented in this file.
   of being injected before the first character.
 - Conflict dialog reworked: generic wording with the detected extension's
   name, two choices (Show both / Hide GitGress's), and detection backed by a
-  structured known-extensions list instead of GitLens-only logic.
+  structured known-extensions list instead of single-extension hard-coding.
 - Editor shows a current-line blame annotation at the end of the active line
   (`author, relative time (MM-DD) • subject`), with a hover popup for the
   commit message, `+N −M` stats, Reveal in GitGress, and Copy Hash.
 - Adds `gitgress.editorBlame.enabled` and `gitgress.editorBlame.conflictMode`
-  so GitGress can ask, always show, or defer when GitLens current-line blame
-  is also enabled.
+  so GitGress can ask, always show, or defer when another blame extension's
+  current-line blame is also enabled.
 - Commit rows show a copy button to the left of the short hash in the meta
   line. It appears on hover or keyboard focus, copies the full commit hash to
   the clipboard, briefly flips to a check mark, and does not change the row
