@@ -264,6 +264,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       vscode.window.onDidChangeActiveTextEditor(handler),
     onDidChangeTextDocument: (handler: (event?: unknown) => void) =>
       vscode.workspace.onDidChangeTextDocument((event) => handler(event)),
+    onDidSaveTextDocument: (handler: (document?: unknown) => void) =>
+      vscode.workspace.onDidSaveTextDocument((document) => handler(document)),
     createDecorationType: () =>
       vscode.window.createTextEditorDecorationType({
         after: {

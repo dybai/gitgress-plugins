@@ -31,6 +31,7 @@ export type BlameControllerDeps = {
   onDidChangeTextEditorSelection: (handler: (event?: unknown) => void) => unknown;
   onDidChangeActiveTextEditor: (handler: (event?: unknown) => void) => unknown;
   onDidChangeTextDocument: (handler: (event?: unknown) => void) => unknown;
+  onDidSaveTextDocument: (handler: (document?: unknown) => void) => unknown;
   createDecorationType: () => DecorationTypeLike;
   /**
    * Apply decorations to an editor. Injected so tests observe plain calls;
@@ -96,6 +97,9 @@ export class BlameController {
     });
     this.deps.onDidChangeTextDocument((event) => {
       this.handleDocumentChanged(event);
+    });
+    this.deps.onDidSaveTextDocument((document) => {
+      this.handleDocumentSaved(document);
     });
     this.schedule();
   }
@@ -196,6 +200,31 @@ export class BlameController {
       active !== undefined &&
       changedKey === normalizedFsPath(active.document.uri.fsPath)
     ) {
+      this.purgeCacheFor(changedKey);
+      this.schedule();
+    }
+  }
+
+  /**
+   * Saving flips `isDirty` but VS Code does not guarantee a document-change
+   * event for every save; the save event is the reliable recovery signal for
+   * an annotation that is currently suppressed by the dirty gate.
+   */
+  private handleDocumentSaved(document?: unknown): void {
+    if (this.disposed || this.lastDecorated !== undefined) {
+      return;
+    }
+    const info = document as { uri?: { fsPath?: string } } | undefined;
+    const savedFs = info?.uri?.fsPath;
+    if (savedFs === undefined) {
+      return;
+    }
+    const active = this.deps.getActiveEditor();
+    if (
+      active !== undefined &&
+      normalizedFsPath(savedFs) === normalizedFsPath(active.document.uri.fsPath)
+    ) {
+      this.purgeCacheFor(normalizedFsPath(savedFs));
       this.schedule();
     }
   }

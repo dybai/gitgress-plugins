@@ -34,6 +34,7 @@ type Harness = {
   fireSelection: () => void;
   fireActiveEditor: () => void;
   fireDocumentChange: (event?: unknown) => void;
+  fireSave: (document?: unknown) => void;
   controller: BlameController;
 };
 
@@ -66,6 +67,7 @@ function makeHarness(
   const selectionHandlers: Array<() => void> = [];
   const activeHandlers: Array<() => void> = [];
   const documentHandlers: Array<(event?: unknown) => void> = [];
+  const saveHandlers: Array<(document?: unknown) => void> = [];
   const blameLine = vi.fn(async () => blameResult);
 
   const deps: BlameControllerDeps = {
@@ -84,6 +86,9 @@ function makeHarness(
     },
     onDidChangeTextDocument: (handler) => {
       documentHandlers.push(handler);
+    },
+    onDidSaveTextDocument: (handler) => {
+      saveHandlers.push(handler);
     },
     createDecorationType: vi.fn(() => ({ key: 'decoration', dispose: () => {} })),
     applyDecorations: vi.fn((editor, type, options) => {
@@ -111,6 +116,9 @@ function makeHarness(
     },
     fireDocumentChange: (event?: unknown) => {
       for (const handler of documentHandlers) handler(event);
+    },
+    fireSave: (document?: unknown) => {
+      for (const handler of saveHandlers) handler(document);
     },
     controller,
   };
@@ -497,6 +505,25 @@ describe('BlameController', () => {
       h.fireSelection();
       await flushMicrotasks();
       expect(h.controller.getCachedBlame('D:/repo/src/FILE.TS', 2)).toEqual(makeBlame());
+    });
+
+    it('recovers via save event even when no document change fires', async () => {
+      let dirty = true;
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => makeEditor({ isDirty: dirty }),
+      });
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(h.blameLine).not.toHaveBeenCalled();
+
+      // Save: isDirty flips but VS Code may not deliver a document-change
+      // event; onDidSaveTextDocument is the guaranteed signal.
+      dirty = false;
+      h.fireSave({ uri: { fsPath: 'D:/repo/src/file.ts' } });
+      await flushMicrotasks();
+
+      expect(h.blameLine).toHaveBeenCalledTimes(1);
+      expect(lastAppliedOptions(h)).toHaveLength(1);
     });
   });
 });
