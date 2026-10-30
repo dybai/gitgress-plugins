@@ -4,6 +4,9 @@ All notable changes to GitGress are documented in this file.
 
 ## 1.0.31
 
+- Lines with uncommitted changes now show a live
+  `You, n seconds ago (MM-DD) • Uncommitted changes` annotation and a
+  matching hover note instead of no annotation.
 - The inline blame annotation no longer drifts to the wrong side of the line
   after edits that delete or shift the decorated line (for example repeated
   `Ctrl+D`): it is cleared immediately and recomputed for the new content.

@@ -350,7 +350,13 @@ export class BlameController {
       const cacheKey = `${normalizedFsPath(fsPath)}\n${String(editor.selection.active.line)}\n`;
       if (blame === null) {
         this.cache.set(`${cacheKey}null`, {
-          blame: { commitId: NULL_BLAME_PLACEHOLDER, authorName: '', authorTimeUnix: NaN, summary: '' },
+          blame: {
+            commitId: NULL_BLAME_PLACEHOLDER,
+            authorName: '',
+            authorTimeUnix: NaN,
+            summary: '',
+            uncommitted: false,
+          },
           tick: requestId,
         });
         apply([]);

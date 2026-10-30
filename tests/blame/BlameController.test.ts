@@ -12,6 +12,7 @@ function makeBlame(overrides: Partial<LineBlame> = {}): LineBlame {
     authorName: 'dybai',
     authorTimeUnix: 1000,
     summary: 'feat: thing',
+    uncommitted: false,
     ...overrides,
   };
 }

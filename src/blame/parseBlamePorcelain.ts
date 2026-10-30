@@ -3,6 +3,8 @@ export type LineBlame = {
   authorName: string;
   authorTimeUnix: number;
   summary: string;
+  /** True for git's zero-SHA "Not Committed Yet" virtual commit. */
+  uncommitted: boolean;
 };
 
 const ZERO = '0'.repeat(40);
@@ -14,9 +16,14 @@ export function parseBlamePorcelain(stdout: string): LineBlame | null {
   }
   const header = lines[0].split(' ');
   const commitId = header[0] ?? '';
-  if (commitId.length !== 40 || commitId === ZERO) {
+  if (commitId.length !== 40) {
     return null;
   }
+  // git's all-zero SHA marks the "Not Committed Yet" virtual commit for a
+  // line with uncommitted changes. It still carries a real author-time (the
+  // moment the line was written), so the annotation can show a live "n
+  // seconds ago" like any committed line.
+  const uncommitted = commitId === ZERO;
   let authorName = '';
   let authorTimeUnix = NaN;
   let summary = '';
@@ -36,5 +43,16 @@ export function parseBlamePorcelain(stdout: string): LineBlame | null {
   if (authorName === '' || !Number.isFinite(authorTimeUnix)) {
     return null;
   }
-  return { commitId, authorName, authorTimeUnix, summary };
+  if (uncommitted) {
+    // git's raw values ("Not Committed Yet", "Version of X from X") are not
+    // user-presentable; normalize them the way mainstream blame tooling does.
+    return {
+      commitId: ZERO,
+      authorName: 'You',
+      authorTimeUnix,
+      summary: 'Uncommitted changes',
+      uncommitted: true,
+    };
+  }
+  return { commitId, authorName, authorTimeUnix, summary, uncommitted: false };
 }

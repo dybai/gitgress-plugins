@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseBlamePorcelain } from '../../src/blame/parseBlamePorcelain';
 
+const ZERO = '0'.repeat(40);
+
 const SAMPLE = [
   '6e31b7212310042c0b58c2e3d7cf13d5199d41b9 5 5 1',
   'author dybai',
@@ -18,6 +20,22 @@ const SAMPLE = [
   '',
 ].join('\n');
 
+const UNCOMMITTED = [
+  `${ZERO} 1 1 2`,
+  'author Not Committed Yet',
+  'author-mail <not.committed.yet>',
+  'author-time 1793381703',
+  'author-tz +0800',
+  'committer Not Committed Yet',
+  'committer-mail <not.committed.yet>',
+  'committer-time 1793381703',
+  'committer-tz +0800',
+  'summary Version of foo.ts from foo.ts',
+  'filename foo.ts',
+  '\tconst x = 1;',
+  '',
+].join('\n');
+
 describe('parseBlamePorcelain', () => {
   it('parses the first commit record', () => {
     expect(parseBlamePorcelain(SAMPLE)).toEqual({
@@ -25,6 +43,7 @@ describe('parseBlamePorcelain', () => {
       authorName: 'dybai',
       authorTimeUnix: 1793245396,
       summary: 'feat: add copyCommitHash webview message',
+      uncommitted: false,
     });
   });
 
@@ -32,22 +51,21 @@ describe('parseBlamePorcelain', () => {
     expect(parseBlamePorcelain('')).toBeNull();
   });
 
-  it('returns null for the all-zero boundary hash (uncommitted)', () => {
-    const uncommitted = [
-      '0000000000000000000000000000000000000000 1 1 1',
-      'author Not Committed Yet',
-      'author-mail <not.committed.yet>',
-      'author-time 0',
-      'author-tz +0000',
-      'committer Not Committed Yet',
-      'committer-mail <not.committed.yet>',
-      'committer-time 0',
-      'committer-tz +0000',
-      'summary ',
-      'filename foo.ts',
-      '\tconst x = 1;',
-      '',
-    ].join('\n');
-    expect(parseBlamePorcelain(uncommitted)).toBeNull();
+  it('normalizes the all-zero virtual commit into an uncommitted record', () => {
+    expect(parseBlamePorcelain(UNCOMMITTED)).toEqual({
+      commitId: ZERO,
+      authorName: 'You',
+      authorTimeUnix: 1793381703,
+      summary: 'Uncommitted changes',
+      uncommitted: true,
+    });
+  });
+
+  it('returns null for a zero-SHA record without an author-time', () => {
+    const noTime = UNCOMMITTED
+      .split('\n')
+      .filter((line) => !line.startsWith('author-time '))
+      .join('\n');
+    expect(parseBlamePorcelain(noTime)).toBeNull();
   });
 });

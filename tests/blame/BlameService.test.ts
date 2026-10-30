@@ -32,6 +32,7 @@ describe('BlameService', () => {
       authorName: 'dybai',
       authorTimeUnix: 1793245396,
       summary: 'feat: add copyCommitHash webview message',
+      uncommitted: false,
     });
   });
 
