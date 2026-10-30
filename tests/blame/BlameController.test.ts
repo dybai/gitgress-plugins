@@ -20,6 +20,7 @@ type EditorFixture = {
   document: {
     uri: { scheme: string; fsPath: string };
     isUntitled: boolean;
+    isDirty: boolean;
     getText: () => string;
   };
   selection: { active: { line: number; character: number } };
@@ -42,6 +43,7 @@ function makeEditor(
     isUntitled?: boolean;
     textLength?: number;
     line?: number;
+    isDirty?: boolean;
   } = {},
 ): EditorFixture {
   const uri = overrides.uri ?? { scheme: 'file', fsPath: 'D:/repo/src/file.ts' };
@@ -49,6 +51,7 @@ function makeEditor(
     document: {
       uri,
       isUntitled: overrides.isUntitled ?? false,
+      isDirty: overrides.isDirty ?? false,
       getText: () => 'x'.repeat(overrides.textLength ?? 10),
     },
     selection: { active: { line: overrides.line ?? 2, character: 0 } },
@@ -424,6 +427,76 @@ describe('BlameController', () => {
 
       expect(h.applied.length).toBe(1);
       expect(h.blameLine).toHaveBeenCalledTimes(1);
+    });
+
+    it('suppresses blame while the buffer is dirty and recovers on save', async () => {
+      let dirty = true;
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => makeEditor({ isDirty: dirty }),
+      });
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(h.blameLine).not.toHaveBeenCalled();
+      expect(lastAppliedOptions(h)).toEqual([]);
+
+      // Saving flips isDirty and fires a document change; cursor does not move.
+      dirty = false;
+      h.fireDocumentChange(changeEvent({ startLine: 2 }));
+      await flushMicrotasks();
+
+      expect(h.blameLine).toHaveBeenCalledTimes(1);
+      expect(lastAppliedOptions(h)).toHaveLength(1);
+    });
+
+    it('purges the file cache when an edit invalidates the annotation', async () => {
+      const h = makeHarness(makeBlame());
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 2)).toBeDefined();
+
+      h.fireDocumentChange(changeEvent({ startLine: 2 }));
+
+      expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 2)).toBeUndefined();
+
+      await flushMicrotasks();
+      expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 2)).toBeDefined();
+    });
+
+    it('matches documents case-insensitively when invalidating', async () => {
+      const h = makeHarness(makeBlame());
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(h.applied.length).toBe(1);
+
+      h.fireDocumentChange(changeEvent({ fsPath: 'D:/repo/src/FILE.TS', startLine: 2 }));
+
+      expect(h.applied.length).toBe(2);
+      expect(lastAppliedOptions(h)).toEqual([]);
+    });
+
+    it('invalidates when any change in a multi-change event touches the line', async () => {
+      const h = makeHarness(makeBlame());
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(h.applied.length).toBe(1);
+
+      h.fireDocumentChange({
+        document: { uri: { fsPath: 'D:/repo/src/file.ts' } },
+        contentChanges: [
+          { range: { start: { line: 10 } } },
+          { range: { start: { line: 1 } } },
+        ],
+      });
+
+      expect(h.applied.length).toBe(2);
+      expect(lastAppliedOptions(h)).toEqual([]);
+    });
+
+    it('resolves hover cache hits case-insensitively', async () => {
+      const h = makeHarness(makeBlame());
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(h.controller.getCachedBlame('D:/repo/src/FILE.TS', 2)).toEqual(makeBlame());
     });
   });
 });

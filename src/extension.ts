@@ -200,6 +200,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return;
       }
       void commitsProvider.reconcileFromHistory();
+      blameController.refresh();
     },
   );
 

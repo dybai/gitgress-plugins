@@ -14,6 +14,7 @@ export type TextEditorLike = {
   document: {
     uri: { scheme: string; fsPath: string };
     isUntitled: boolean;
+    isDirty: boolean;
     getText: () => string;
   };
   selection: { active: { line: number; character: number } };
@@ -53,6 +54,10 @@ const DEFAULT_MAX_FILE_CHARS = 5 * 1024 * 1024;
 type CacheEntry = { blame: LineBlame; tick: number };
 
 const NULL_BLAME_PLACEHOLDER = '';
+
+function normalizedFsPath(fsPath: string): string {
+  return fsPath.toLowerCase();
+}
 
 /**
  * Keeps the current-line blame decoration in sync with the active editor
@@ -113,7 +118,7 @@ export class BlameController {
    * absolute path as it appears in the editor; `line0Based` is the cursor line.
    */
   getCachedBlame(fsPath: string, line0Based: number): LineBlame | undefined {
-    const key = `${fsPath}\n${String(line0Based)}`;
+    const key = `${normalizedFsPath(fsPath)}\n${String(line0Based)}`;
     let best: CacheEntry | undefined;
     let bestTick = -1;
     for (const [cacheKey, entry] of this.cache.entries()) {
@@ -154,11 +159,6 @@ export class BlameController {
     if (this.disposed) {
       return;
     }
-    const decorated = this.lastDecorated;
-    const line = this.lastDecoratedLine;
-    if (decorated === undefined || line === undefined) {
-      return;
-    }
     const info = event as
       | {
           document?: { uri?: { fsPath?: string } };
@@ -166,19 +166,46 @@ export class BlameController {
         }
       | undefined;
     const changedFs = info?.document?.uri?.fsPath;
-    if (changedFs !== decorated.document.uri.fsPath) {
+    if (changedFs === undefined) {
       return;
     }
-    const touchesDecoratedLine = (info?.contentChanges ?? []).some(
-      (change) => (change.range?.start?.line ?? Number.MAX_SAFE_INTEGER) <= line,
-    );
-    if (!touchesDecoratedLine) {
+    const changedKey = normalizedFsPath(changedFs);
+    const decorated = this.lastDecorated;
+    const line = this.lastDecoratedLine;
+    if (decorated !== undefined && line !== undefined) {
+      if (changedKey !== normalizedFsPath(decorated.document.uri.fsPath)) {
+        return;
+      }
+      const touchesDecoratedLine = (info?.contentChanges ?? []).some(
+        (change) => (change.range?.start?.line ?? Number.MAX_SAFE_INTEGER) <= line,
+      );
+      if (!touchesDecoratedLine) {
+        return;
+      }
+      this.deps.applyDecorations(decorated, this.decorationType, []);
+      this.lastDecorated = undefined;
+      this.lastDecoratedLine = undefined;
+      this.purgeCacheFor(changedKey);
+      this.schedule();
       return;
     }
-    this.deps.applyDecorations(decorated, this.decorationType, []);
-    this.lastDecorated = undefined;
-    this.lastDecoratedLine = undefined;
-    this.schedule();
+    // Nothing painted: a save (isDirty flip) or eligibility change in the
+    // active document can make blame displayable again. Recompute lazily.
+    const active = this.deps.getActiveEditor();
+    if (
+      active !== undefined &&
+      changedKey === normalizedFsPath(active.document.uri.fsPath)
+    ) {
+      this.schedule();
+    }
+  }
+
+  private purgeCacheFor(normalizedKey: string): void {
+    for (const cacheKey of [...this.cache.keys()]) {
+      if (cacheKey.startsWith(`${normalizedKey}\n`)) {
+        this.cache.delete(cacheKey);
+      }
+    }
   }
 
   private isEligible(editor: TextEditorLike): boolean {
@@ -238,6 +265,13 @@ export class BlameController {
         apply([]);
         return;
       }
+      if (editor.document.isDirty) {
+        // `git blame` reads the on-disk file while the buffer holds unsaved
+        // edits; line N in the buffer may be a different line on disk. Show
+        // nothing rather than misattributing, until the file is saved.
+        apply([]);
+        return;
+      }
       const enabled = this.deps.getEnabled();
       const mode = this.deps.getConflictMode();
       const conflict = this.deps.detectConflict();
@@ -284,7 +318,7 @@ export class BlameController {
       if (requestId < this.appliedRequestSeq) {
         return;
       }
-      const cacheKey = `${fsPath}\n${String(editor.selection.active.line)}\n`;
+      const cacheKey = `${normalizedFsPath(fsPath)}\n${String(editor.selection.active.line)}\n`;
       if (blame === null) {
         this.cache.set(`${cacheKey}null`, {
           blame: { commitId: NULL_BLAME_PLACEHOLDER, authorName: '', authorTimeUnix: NaN, summary: '' },

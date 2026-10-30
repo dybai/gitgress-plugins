@@ -57,4 +57,25 @@ describe('BlameService', () => {
     expect(second).toEqual(first);
     expect(runGit).toHaveBeenCalledTimes(1);
   });
+
+  it('evicts the oldest entry when detailsCache exceeds 200', async () => {
+    const runGit = vi.fn<RunGit>(async (_cwd, args) => {
+      expect(args[0]).toBe('show');
+      return { stdout: '\x00subject\n\nbody\n\x00\n\n1\t0\ta.ts\n', stderr: '' };
+    });
+    const service = new BlameService(runGit);
+
+    for (let i = 0; i < 201; i += 1) {
+      await service.commitDetails('/repo', `commit-${String(i).padStart(3, '0')}`);
+    }
+    expect(runGit).toHaveBeenCalledTimes(201);
+
+    // The first entry was evicted when the 201st was inserted.
+    await service.commitDetails('/repo', 'commit-000');
+    expect(runGit).toHaveBeenCalledTimes(202);
+
+    // The most recent entry is still cached.
+    await service.commitDetails('/repo', 'commit-200');
+    expect(runGit).toHaveBeenCalledTimes(202);
+  });
 });

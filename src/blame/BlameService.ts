@@ -3,6 +3,8 @@ import { parseBlamePorcelain, type LineBlame } from './parseBlamePorcelain';
 import { parseShowDetails, type CommitDetails } from './parseShowDetails';
 
 export class BlameService {
+  private static readonly MAX_DETAILS_CACHE = 200;
+
   private readonly detailsCache = new Map<string, CommitDetails>();
 
   constructor(private readonly runGit: RunGit) {}
@@ -44,6 +46,12 @@ export class BlameService {
       const parsed = parseShowDetails(stdout);
       if (parsed) {
         this.detailsCache.set(commitId, parsed);
+        if (this.detailsCache.size > BlameService.MAX_DETAILS_CACHE) {
+          const oldest = this.detailsCache.keys().next().value;
+          if (oldest !== undefined) {
+            this.detailsCache.delete(oldest);
+          }
+        }
       }
       return parsed;
     } catch {
