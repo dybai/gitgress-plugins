@@ -52,6 +52,12 @@ describe('formatBlameAnnotation', () => {
     expect(formatBlameAnnotation('dybai', thenSec, NOW, 'en', '')).not.toContain(' • ');
     expect(formatBlameAnnotation('dybai', thenSec, NOW, 'en', '   ')).not.toContain(' • ');
   });
+
+  it('renders the uncommitted line wording through the normal pipeline', () => {
+    const thenSec = Math.floor((NOW - 5_000) / 1000);
+    const text = formatBlameAnnotation('You', thenSec, NOW, 'en', 'Uncommitted changes');
+    expect(text).toMatch(/^You, .+ \(10-29\) • Uncommitted changes$/);
+  });
 });
 
 describe('formatBlameFullDate', () => {

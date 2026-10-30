@@ -215,6 +215,30 @@ describe('BlameController', () => {
     );
   });
 
+  it('renders an uncommitted blame entry through the normal pipeline and caches it', async () => {
+    const blame = makeBlame({
+      commitId: '0'.repeat(40),
+      authorName: 'You',
+      authorTimeUnix: Math.floor(NOW_MS / 1000) - 5,
+      summary: 'Uncommitted changes',
+      uncommitted: true,
+    });
+    const h = makeHarness(blame);
+    h.fireSelection();
+    await flushMicrotasks();
+    const options = lastAppliedOptions(h) as Array<{
+      line0Based: number;
+      contentText: string;
+    }>;
+    expect(options).toHaveLength(1);
+    expect(options[0].contentText).toBe(
+      formatBlameAnnotation('You', blame.authorTimeUnix, NOW_MS, 'en', 'Uncommitted changes'),
+    );
+    const cached = h.controller.getCachedBlame('D:/repo/src/file.ts', 2);
+    expect(cached?.uncommitted).toBe(true);
+    expect(cached?.commitId).toBe('0'.repeat(40));
+  });
+
   it('only applies the latest request when selections change rapidly (debounce + request id)', async () => {
     let resolveStale: ((value: LineBlame | null) => void) | undefined;
     const pending: Array<Promise<LineBlame | null>> = [];
