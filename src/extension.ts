@@ -305,6 +305,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       ]);
     },
     getActiveEditor: () => vscode.window.activeTextEditor,
+    readDiskFile: async (fsPath: string): Promise<string | null> => {
+      try {
+        return await fs.promises.readFile(fsPath, 'utf8');
+      } catch {
+        return null;
+      }
+    },
   };
   const blameController = new BlameController(blameDeps);
   const blameHoverProvider = new BlameHoverProvider({

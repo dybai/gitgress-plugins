@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import type { BlameService } from './BlameService';
 import type { ConflictMode } from './conflictPolicy';
 import { shouldRenderBlame } from './conflictPolicy';
+import { mapBufferLinesToDisk } from './dirtyLineMap';
 import { formatBlameAnnotation } from './relativeTime';
 import type { LineBlame } from './parseBlamePorcelain';
 
@@ -44,6 +45,12 @@ export type BlameControllerDeps = {
     options: DecorationOptionsLike[],
   ) => void;
   getActiveEditor: () => TextEditorLike | undefined;
+  /**
+   * Read the on-disk text of the given file. Returns null when the file
+   * cannot be read (missing on disk, permission, ...); the controller then
+   * suppresses blame for the dirty buffer rather than misattributing.
+   */
+  readDiskFile: (fsPath: string) => Promise<string | null>;
   debounceMs?: number;
   nowMs?: () => number;
   maxFileChars?: number;
@@ -51,6 +58,9 @@ export type BlameControllerDeps = {
 
 const DEFAULT_DEBOUNCE_MS = 300;
 const DEFAULT_MAX_FILE_CHARS = 5 * 1024 * 1024;
+
+const UNSAVED_BLAME_AUTHOR = 'You';
+const UNSAVED_BLAME_SUMMARY = 'Unsaved changes';
 
 type CacheEntry = { blame: LineBlame; tick: number };
 
@@ -79,6 +89,12 @@ export class BlameController {
   private disposed = false;
   private lastDecorated: TextEditorLike | undefined;
   private lastDecoratedLine: number | undefined;
+  private lastEditAtMs: number | undefined;
+  private lastDirtyMap: { key: string; mapping: (number | null)[] } | undefined;
+  /** True while the painted annotation is the synthesized unsaved note. */
+  private paintedUnsaved = false;
+  /** Scratch flag used while applying one request's decoration options. */
+  private paintedUnsavedNow = false;
 
   constructor(private readonly deps: BlameControllerDeps) {
     this.debounceMs = deps.debounceMs ?? DEFAULT_DEBOUNCE_MS;
@@ -157,7 +173,9 @@ export class BlameController {
    * line it sits on: clear it synchronously (the decoration range VS Code
    * tracked through the edit can collapse to the wrong spot) and recompute
    * for the current cursor. Edits below the line, or in other documents,
-   * leave the annotation valid.
+   * leave the annotation valid. While the buffer is dirty, every edit to
+   * the active document purges its cached blame (any line may have shifted)
+   * and stamps the unsaved-note clock.
    */
   private handleDocumentChanged(event?: unknown): void {
     if (this.disposed) {
@@ -174,6 +192,16 @@ export class BlameController {
       return;
     }
     const changedKey = normalizedFsPath(changedFs);
+    const active = this.deps.getActiveEditor();
+    const touchesActiveDocument =
+      active !== undefined &&
+      changedKey === normalizedFsPath(active.document.uri.fsPath);
+    if (touchesActiveDocument) {
+      this.lastEditAtMs = this.nowMs();
+      if (active.document.isDirty) {
+        this.purgeCacheFor(changedKey);
+      }
+    }
     const decorated = this.lastDecorated;
     const line = this.lastDecoratedLine;
     if (decorated !== undefined && line !== undefined) {
@@ -193,14 +221,7 @@ export class BlameController {
       this.schedule();
       return;
     }
-    // Nothing painted: a save (isDirty flip) or eligibility change in the
-    // active document can make blame displayable again. Recompute lazily.
-    const active = this.deps.getActiveEditor();
-    if (
-      active !== undefined &&
-      changedKey === normalizedFsPath(active.document.uri.fsPath)
-    ) {
-      this.purgeCacheFor(changedKey);
+    if (touchesActiveDocument) {
       this.schedule();
     }
   }
@@ -208,10 +229,12 @@ export class BlameController {
   /**
    * Saving flips `isDirty` but VS Code does not guarantee a document-change
    * event for every save; the save event is the reliable recovery signal for
-   * an annotation that is currently suppressed by the dirty gate.
+   * an annotation that is currently suppressed by the dirty gate. It also
+   * recovers a live unsaved note: the buffer just became clean, so the note
+   * no longer describes the line and must be recomputed.
    */
   private handleDocumentSaved(document?: unknown): void {
-    if (this.disposed || this.lastDecorated !== undefined) {
+    if (this.disposed || (this.lastDecorated !== undefined && !this.paintedUnsaved)) {
       return;
     }
     const info = document as { uri?: { fsPath?: string } } | undefined;
@@ -251,8 +274,174 @@ export class BlameController {
     return true;
   }
 
+  /**
+   * Shared enabled/conflict gate: false when nothing may render. The ask
+   * flow may persist `defer`; the caller re-reads the mode through this
+   * gate so the choice is honored immediately.
+   */
+  private async passesRenderGate(): Promise<boolean> {
+    const enabled = this.deps.getEnabled();
+    const mode = this.deps.getConflictMode();
+    const conflict = this.deps.detectConflict();
+    if (!enabled || !shouldRenderBlame(enabled, mode, conflict)) {
+      return false;
+    }
+    if (mode === 'ask' && conflict && !this.askedThisSession) {
+      this.askedThisSession = true;
+      await this.deps.askConflict();
+      if (!shouldRenderBlame(enabled, this.deps.getConflictMode(), conflict)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Resolve the repo-relative path, blame one disk line, cache and render.
+   * Shared by the clean path and the mapped-dirty path.
+   */
+  private async blameAndRender(
+    fsPath: string,
+    line1Based: number,
+    cursorLine: number,
+    requestId: number,
+    apply: (options: DecorationOptionsLike[]) => void,
+  ): Promise<void> {
+    const repoRoot = await this.deps.resolveRepo([fsPath]);
+    if (repoRoot === null) {
+      apply([]);
+      return;
+    }
+    let relative: string;
+    try {
+      relative = path.relative(repoRoot, fsPath);
+    } catch {
+      apply([]);
+      return;
+    }
+    if (relative === '' || relative.startsWith('..')) {
+      apply([]);
+      return;
+    }
+    const gitPath = relative.replace(/\\/g, '/');
+    const blame = await this.deps.blameService.blameLine(repoRoot, gitPath, line1Based);
+    // A stale response (a newer selection already applied) is dropped
+    // entirely, including its cache write.
+    if (requestId < this.appliedRequestSeq) {
+      return;
+    }
+    const cacheKey = `${normalizedFsPath(fsPath)}\n${String(cursorLine)}\n`;
+    if (blame === null) {
+      this.cache.set(`${cacheKey}null`, {
+        blame: {
+          commitId: NULL_BLAME_PLACEHOLDER,
+          authorName: '',
+          authorTimeUnix: NaN,
+          summary: '',
+          uncommitted: false,
+          unsaved: false,
+        },
+        tick: requestId,
+      });
+      apply([]);
+      return;
+    }
+    this.cache.set(cacheKey, { blame, tick: requestId });
+    apply([
+      {
+        line0Based: cursorLine,
+        contentText: formatBlameAnnotation(
+          blame.authorName,
+          blame.authorTimeUnix,
+          this.nowMs(),
+          this.deps.getLocale(),
+          blame.summary,
+        ),
+      },
+    ]);
+  }
+
+  /**
+   * Dirty-buffer evaluation: map buffer lines onto the on-disk file so
+   * untouched lines keep their real blame and edited lines show the
+   * unsaved note. Read/mapping failures fall back to whole-file
+   * suppression rather than risking misattribution.
+   */
+  private async evaluateDirty(
+    editor: TextEditorLike,
+    fsPath: string,
+    requestId: number,
+    apply: (options: DecorationOptionsLike[]) => void,
+  ): Promise<void> {
+    const diskText = await this.deps.readDiskFile(fsPath);
+    if (diskText === null) {
+      apply([]);
+      return;
+    }
+    const mapping = mapBufferLinesToDisk(diskText, editor.document.getText());
+    if (mapping === null) {
+      apply([]);
+      return;
+    }
+    this.lastDirtyMap = { key: normalizedFsPath(fsPath), mapping };
+    const cursorLine = editor.selection.active.line;
+    const diskLine = mapping[cursorLine] ?? null;
+    this.paintedUnsavedNow = diskLine === null;
+    if (diskLine === null) {
+      const editedAtSec = Math.floor((this.lastEditAtMs ?? this.nowMs()) / 1000);
+      apply([
+        {
+          line0Based: cursorLine,
+          contentText: formatBlameAnnotation(
+            UNSAVED_BLAME_AUTHOR,
+            editedAtSec,
+            this.nowMs(),
+            this.deps.getLocale(),
+            UNSAVED_BLAME_SUMMARY,
+          ),
+        },
+      ]);
+      return;
+    }
+    await this.blameAndRender(fsPath, diskLine + 1, cursorLine, requestId, apply);
+  }
+
+  /**
+   * Live "unsaved changes" record for the hover provider: only for the
+   * active dirty document's cursor line when that line maps to no disk
+   * line. Never cached — the state changes on every keystroke.
+   */
+  getUnsavedBlame(fsPath: string, line0Based: number): LineBlame | undefined {
+    const active = this.deps.getActiveEditor();
+    if (active === undefined || !active.document.isDirty) {
+      return undefined;
+    }
+    const key = normalizedFsPath(active.document.uri.fsPath);
+    if (key !== normalizedFsPath(fsPath)) {
+      return undefined;
+    }
+    if (this.lastDirtyMap === undefined || this.lastDirtyMap.key !== key) {
+      return undefined;
+    }
+    if (this.lastDirtyMap.mapping[line0Based] !== null) {
+      return undefined;
+    }
+    if (active.selection.active.line !== line0Based) {
+      return undefined;
+    }
+    return {
+      commitId: '',
+      authorName: UNSAVED_BLAME_AUTHOR,
+      authorTimeUnix: Math.floor((this.lastEditAtMs ?? this.nowMs()) / 1000),
+      summary: UNSAVED_BLAME_SUMMARY,
+      uncommitted: false,
+      unsaved: true,
+    };
+  }
+
   private async evaluate(): Promise<void> {
     const requestId = ++this.requestSeq;
+    this.paintedUnsavedNow = false;
     // Paints are only ever applied to the editor this request was computed
     // for; a mid-request editor switch is handled by the newer request.
     const startFsPath = this.deps.getActiveEditor()?.document.uri.fsPath;
@@ -286,6 +475,7 @@ export class BlameController {
       this.deps.applyDecorations(current, this.decorationType, options);
       this.lastDecorated = options.length > 0 ? current : undefined;
       this.lastDecoratedLine = options.length > 0 ? options[0].line0Based : undefined;
+      this.paintedUnsaved = options.length > 0 && this.paintedUnsavedNow;
     };
 
     try {
@@ -294,88 +484,23 @@ export class BlameController {
         apply([]);
         return;
       }
-      if (editor.document.isDirty) {
-        // `git blame` reads the on-disk file while the buffer holds unsaved
-        // edits; line N in the buffer may be a different line on disk. Show
-        // nothing rather than misattributing, until the file is saved.
+      if (!(await this.passesRenderGate())) {
         apply([]);
         return;
-      }
-      const enabled = this.deps.getEnabled();
-      const mode = this.deps.getConflictMode();
-      const conflict = this.deps.detectConflict();
-      if (!enabled || !shouldRenderBlame(enabled, mode, conflict)) {
-        apply([]);
-        return;
-      }
-      if (mode === 'ask' && conflict && !this.askedThisSession) {
-        this.askedThisSession = true;
-        await this.deps.askConflict();
-        // The ask may have just persisted `defer` (Hide GitGress's); honor the
-        // user's choice immediately instead of rendering one last annotation.
-        if (!shouldRenderBlame(enabled, this.deps.getConflictMode(), conflict)) {
-          apply([]);
-          return;
-        }
       }
       const fsPath = editor.document.uri.fsPath;
-      const repoRoot = await this.deps.resolveRepo([fsPath]);
-      if (repoRoot === null) {
-        apply([]);
+      if (editor.document.isDirty) {
+        await this.evaluateDirty(editor, fsPath, requestId, apply);
         return;
       }
-      let relative: string;
-      try {
-        relative = path.relative(repoRoot, fsPath);
-      } catch {
-        apply([]);
-        return;
-      }
-      if (relative === '' || relative.startsWith('..')) {
-        apply([]);
-        return;
-      }
-      const gitPath = relative.replace(/\\/g, '/');
-      const line1Based = editor.selection.active.line + 1;
-      const blame = await this.deps.blameService.blameLine(
-        repoRoot,
-        gitPath,
-        line1Based,
+      this.lastDirtyMap = undefined;
+      await this.blameAndRender(
+        fsPath,
+        editor.selection.active.line + 1,
+        editor.selection.active.line,
+        requestId,
+        apply,
       );
-      // A stale response (a newer selection already applied) is dropped
-      // entirely, including its cache write.
-      if (requestId < this.appliedRequestSeq) {
-        return;
-      }
-      const cacheKey = `${normalizedFsPath(fsPath)}\n${String(editor.selection.active.line)}\n`;
-      if (blame === null) {
-        this.cache.set(`${cacheKey}null`, {
-          blame: {
-            commitId: NULL_BLAME_PLACEHOLDER,
-            authorName: '',
-            authorTimeUnix: NaN,
-            summary: '',
-            uncommitted: false,
-            unsaved: false,
-          },
-          tick: requestId,
-        });
-        apply([]);
-        return;
-      }
-      this.cache.set(cacheKey, { blame, tick: requestId });
-      apply([
-        {
-          line0Based: editor.selection.active.line,
-          contentText: formatBlameAnnotation(
-            blame.authorName,
-            blame.authorTimeUnix,
-            this.nowMs(),
-            this.deps.getLocale(),
-            blame.summary,
-          ),
-        },
-      ]);
     } catch {
       apply([]);
     }

@@ -32,6 +32,7 @@ type Harness = {
   /** Calls recorded as (editor, type, options) from the injected applyDecorations. */
   applied: Array<[unknown, unknown, unknown[]]>;
   blameLine: ReturnType<typeof vi.fn>;
+  readDiskFile: ReturnType<typeof vi.fn>;
   askConflict: ReturnType<typeof vi.fn>;
   fireSelection: () => void;
   fireActiveEditor: () => void;
@@ -97,6 +98,7 @@ function makeHarness(
       applied.push([editor, type, options]);
     }),
     getActiveEditor: () => makeEditor(),
+    readDiskFile: vi.fn(async () => 'x'.repeat(10)),
     nowMs: () => NOW_MS,
     debounceMs: 0,
   };
@@ -109,6 +111,7 @@ function makeHarness(
   return {
     applied,
     blameLine: mergedDeps.blameService.blameLine as unknown as ReturnType<typeof vi.fn>,
+    readDiskFile: mergedDeps.readDiskFile as unknown as ReturnType<typeof vi.fn>,
     askConflict: mergedDeps.askConflict as ReturnType<typeof vi.fn>,
     fireSelection: () => {
       for (const handler of selectionHandlers) handler();
@@ -463,25 +466,6 @@ describe('BlameController', () => {
       expect(h.blameLine).toHaveBeenCalledTimes(1);
     });
 
-    it('suppresses blame while the buffer is dirty and recovers on save', async () => {
-      let dirty = true;
-      const h = makeHarness(makeBlame(), {
-        getActiveEditor: () => makeEditor({ isDirty: dirty }),
-      });
-      h.fireSelection();
-      await flushMicrotasks();
-      expect(h.blameLine).not.toHaveBeenCalled();
-      expect(lastAppliedOptions(h)).toEqual([]);
-
-      // Saving flips isDirty and fires a document change; cursor does not move.
-      dirty = false;
-      h.fireDocumentChange(changeEvent({ startLine: 2 }));
-      await flushMicrotasks();
-
-      expect(h.blameLine).toHaveBeenCalledTimes(1);
-      expect(lastAppliedOptions(h)).toHaveLength(1);
-    });
-
     it('purges the file cache when an edit invalidates the annotation', async () => {
       const h = makeHarness(makeBlame());
       h.fireSelection();
@@ -550,6 +534,132 @@ describe('BlameController', () => {
 
       expect(h.blameLine).toHaveBeenCalledTimes(1);
       expect(lastAppliedOptions(h)).toHaveLength(1);
+    });
+  });
+
+  describe('dirty-buffer blame mapping', () => {
+    const changeEvent = (overrides: { fsPath?: string; startLine?: number } = {}): unknown => ({
+      document: { uri: { fsPath: overrides.fsPath ?? 'D:/repo/src/file.ts' } },
+      contentChanges: [{ range: { start: { line: overrides.startLine ?? 2 } } }],
+    });
+    const DISK = ['a', 'b', 'c', 'd', 'e'].join('\n');
+
+    it('blames a mapped dirty line through its on-disk line number', async () => {
+      const editor = makeEditor({ isDirty: true, line: 1 });
+      editor.document.getText = () => ['a', 'b', 'c!', 'd', 'e'].join('\n');
+      const blameLine = vi.fn(async () => makeBlame());
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => editor,
+        blameService: { blameLine, commitDetails: vi.fn(async () => null) },
+        readDiskFile: vi.fn(async () => DISK),
+      });
+      h.fireSelection();
+      await flushMicrotasks();
+      // Buffer line 1 ("b") maps to disk line 1 → git line 2.
+      expect(blameLine).toHaveBeenCalledWith('D:/repo', 'src/file.ts', 2);
+      expect(lastAppliedOptions(h)).toHaveLength(1);
+      expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 1)).toBeDefined();
+    });
+
+    it('paints the unsaved note for an edited cursor line without consulting git', async () => {
+      const editor = makeEditor({ isDirty: true, line: 2 });
+      editor.document.getText = () => ['a', 'b', 'XX', 'd', 'e'].join('\n');
+      const blameLine = vi.fn(async () => makeBlame());
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => editor,
+        blameService: { blameLine, commitDetails: vi.fn(async () => null) },
+        readDiskFile: vi.fn(async () => DISK),
+      });
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(blameLine).not.toHaveBeenCalled();
+      const text = lastDecorationText(h);
+      expect(text).toContain('You, ');
+      expect(text).toContain('Unsaved changes');
+    });
+
+    it('times the unsaved note from the last edit, not the evaluation', async () => {
+      let now = 1_000_000;
+      const editor = makeEditor({ isDirty: true, line: 2 });
+      editor.document.getText = () => ['a', 'b', 'XX', 'd', 'e'].join('\n');
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => editor,
+        readDiskFile: vi.fn(async () => DISK),
+        nowMs: () => now,
+      });
+      h.fireDocumentChange(changeEvent({ startLine: 2 }));
+      now = 1_500_000;
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(lastDecorationText(h)).toBe(
+        formatBlameAnnotation('You', 1000, 1_500_000, 'en', 'Unsaved changes'),
+      );
+    });
+
+    it('suppresses when the on-disk file cannot be read', async () => {
+      const editor = makeEditor({ isDirty: true, line: 1 });
+      const blameLine = vi.fn(async () => makeBlame());
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => editor,
+        blameService: { blameLine, commitDetails: vi.fn(async () => null) },
+        readDiskFile: vi.fn(async () => null),
+      });
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(blameLine).not.toHaveBeenCalled();
+      expect(lastAppliedOptions(h)).toEqual([]);
+    });
+
+    it('suppresses when the dirty diff exceeds the mapping budget', async () => {
+      const disk = Array.from({ length: 1100 }, (_, i) => `d${i}`).join('\n');
+      const buffer = Array.from({ length: 1100 }, (_, i) => `b${i}`).join('\n');
+      const editor = makeEditor({ isDirty: true, line: 0 });
+      editor.document.getText = () => buffer;
+      const blameLine = vi.fn(async () => makeBlame());
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => editor,
+        blameService: { blameLine, commitDetails: vi.fn(async () => null) },
+        readDiskFile: vi.fn(async () => disk),
+      });
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(blameLine).not.toHaveBeenCalled();
+      expect(lastAppliedOptions(h)).toEqual([]);
+    });
+
+    it('synthesizes the unsaved record for the edited cursor line only', async () => {
+      const editor = makeEditor({ isDirty: true, line: 2 });
+      editor.document.getText = () => ['a', 'b', 'XX', 'd', 'e'].join('\n');
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => editor,
+        readDiskFile: vi.fn(async () => DISK),
+      });
+      h.fireSelection();
+      await flushMicrotasks();
+      const record = h.controller.getUnsavedBlame('D:/repo/src/file.ts', 2);
+      expect(record?.unsaved).toBe(true);
+      expect(record?.summary).toBe('Unsaved changes');
+      expect(record?.authorName).toBe('You');
+      // Mapped lines never report unsaved.
+      expect(h.controller.getUnsavedBlame('D:/repo/src/file.ts', 0)).toBeUndefined();
+      // Clean buffers never report unsaved.
+      const clean = makeHarness(makeBlame());
+      clean.fireSelection();
+      await flushMicrotasks();
+      expect(clean.controller.getUnsavedBlame('D:/repo/src/file.ts', 2)).toBeUndefined();
+    });
+
+    it('purges the dirty file cache on any active-document edit', async () => {
+      const editor = makeEditor({ line: 2 });
+      const h = makeHarness(makeBlame(), { getActiveEditor: () => editor });
+      h.fireSelection();
+      await flushMicrotasks();
+      expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 2)).toBeDefined();
+
+      editor.document.isDirty = true;
+      // Edit BELOW the decorated line: the old rule kept the cache; dirty mode purges.
+      h.fireDocumentChange(changeEvent({ startLine: 4 }));
+      expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 2)).toBeUndefined();
     });
   });
 });
