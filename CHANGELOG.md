@@ -2,7 +2,7 @@
 
 All notable changes to GitGress are documented in this file.
 
-## 1.0.33
+## 1.0.34
 
 - Lines with uncommitted changes now show a live
   `You, n seconds ago (MM-DD) • Uncommitted changes` annotation and a
