@@ -24,6 +24,7 @@ function makeDeps(blame: LineBlame | undefined) {
   return {
     resolveRepo: vi.fn(async () => 'D:/repo'),
     getCachedBlame: vi.fn(() => blame),
+    getUnsavedBlame: vi.fn(() => undefined),
     commitDetails: vi.fn(async () => null),
     getLocale: () => 'en',
     nowMs: () => 6000,
@@ -74,6 +75,7 @@ describe('BlameHoverProvider', () => {
     expect(hover).not.toBeNull();
     expect(deps.commitDetails).toHaveBeenCalledTimes(1);
     expect(deps.commitDetails).toHaveBeenCalledWith('D:/repo', 'a'.repeat(40));
+    expect(deps.getUnsavedBlame).not.toHaveBeenCalled();
     const markdown = (hover!.contents as { value: string }).value;
     expect(markdown).toContain('command:gitgress.revealFromBlame');
   });
@@ -87,5 +89,39 @@ describe('BlameHoverProvider', () => {
     );
     expect(hover).toBeNull();
     expect(deps.commitDetails).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the live unsaved record when nothing is cached', async () => {
+    const deps = makeDeps(undefined);
+    (deps.getUnsavedBlame as ReturnType<typeof vi.fn>).mockReturnValue(
+      makeBlame({
+        commitId: '',
+        authorName: 'You',
+        summary: 'Unsaved changes',
+        unsaved: true,
+      }),
+    );
+    const provider = new BlameHoverProvider(deps);
+    const hover = await provider.provideHover(
+      { uri: { fsPath: FS_PATH } } as never,
+      { line: 2 } as never,
+    );
+    expect(hover).not.toBeNull();
+    expect(deps.getUnsavedBlame).toHaveBeenCalledWith(FS_PATH, 2);
+    expect(deps.commitDetails).not.toHaveBeenCalled();
+    const markdown = (hover!.contents as { value: string }).value;
+    expect(markdown).toContain('This change has not been saved yet.');
+    expect(markdown).not.toContain('command:');
+  });
+
+  it('returns null when neither the cache nor the unsaved path has a record', async () => {
+    const deps = makeDeps(undefined);
+    const provider = new BlameHoverProvider(deps);
+    const hover = await provider.provideHover(
+      { uri: { fsPath: FS_PATH } } as never,
+      { line: 2 } as never,
+    );
+    expect(hover).toBeNull();
+    expect(deps.getUnsavedBlame).toHaveBeenCalledTimes(1);
   });
 });

@@ -12,6 +12,8 @@ export type BlameHoverMarkdownInput = {
   locale: string;
   /** True when the line has no real commit yet (zero-SHA virtual commit). */
   uncommitted?: boolean;
+  /** True when the line is edited in a dirty buffer (no git record yet). */
+  unsaved?: boolean;
 };
 
 function commandLink(command: string, commitId: string): string {
@@ -35,7 +37,25 @@ export function buildBlameHoverMarkdown(input: BlameHoverMarkdownInput): string 
     nowMs,
     locale,
     uncommitted,
+    unsaved,
   } = input;
+
+  if (unsaved === true) {
+    const footer = `${authorName}, ${formatBlameRelativeTime(
+      authorTimeUnix,
+      nowMs,
+      locale,
+    )} (${formatBlameFullDate(authorTimeUnix, locale)})`;
+    const note: string[] = [];
+    note.push('**Unsaved changes**');
+    note.push('');
+    note.push('This change has not been saved yet.');
+    note.push('');
+    note.push('---');
+    note.push('');
+    note.push(escapeMarkdownText(footer));
+    return note.join('\n');
+  }
 
   if (uncommitted === true) {
     const footer = `${authorName}, ${formatBlameRelativeTime(

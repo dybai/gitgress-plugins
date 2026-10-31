@@ -6,6 +6,8 @@ import { buildBlameHoverMarkdown } from './buildBlameHoverMarkdown';
 export type BlameHoverProviderDeps = {
   resolveRepo: (candidates: string[]) => Promise<string | null>;
   getCachedBlame: (fsPath: string, line0Based: number) => LineBlame | undefined;
+  /** Live unsaved record for dirty-buffer edited lines (Task: dirty blame). */
+  getUnsavedBlame: (fsPath: string, line0Based: number) => LineBlame | undefined;
   commitDetails: (repoRoot: string, commitId: string) => Promise<CommitDetails | null>;
   getLocale: () => string;
   nowMs?: () => number;
@@ -26,7 +28,12 @@ export class BlameHoverProvider implements vscode.HoverProvider {
     document: vscode.TextDocument,
     position: vscode.Position,
   ): Promise<vscode.Hover | null> {
-    const blame = this.deps.getCachedBlame(document.uri.fsPath, position.line);
+    let blame = this.deps.getCachedBlame(document.uri.fsPath, position.line);
+    if (blame === undefined) {
+      // Dirty-buffer edited lines have no cached commit; the controller
+      // synthesizes the live unsaved record instead.
+      blame = this.deps.getUnsavedBlame(document.uri.fsPath, position.line);
+    }
     if (blame === undefined) {
       return null;
     }
@@ -34,11 +41,13 @@ export class BlameHoverProvider implements vscode.HoverProvider {
     if (repoRoot === null) {
       return null;
     }
-    // The zero-SHA virtual commit has nothing for `git show` to reveal;
-    // skip the subprocess and render the note-only card directly.
-    const details = blame.uncommitted
-      ? null
-      : await this.deps.commitDetails(repoRoot, blame.commitId);
+    // The zero-SHA virtual commit and unsaved edits have nothing for
+    // `git show` to reveal; skip the subprocess and render the note-only
+    // card directly.
+    const details =
+      blame.uncommitted || blame.unsaved
+        ? null
+        : await this.deps.commitDetails(repoRoot, blame.commitId);
     const markdown = buildBlameHoverMarkdown({
       commitId: blame.commitId,
       authorName: blame.authorName,
@@ -50,6 +59,7 @@ export class BlameHoverProvider implements vscode.HoverProvider {
       nowMs: this.nowMs(),
       locale: this.deps.getLocale(),
       uncommitted: blame.uncommitted,
+      unsaved: blame.unsaved,
     });
     const markdownString = new vscode.MarkdownString(markdown, true);
     markdownString.isTrusted = true;

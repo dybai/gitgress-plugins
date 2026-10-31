@@ -139,4 +139,25 @@ describe('buildBlameHoverMarkdown', () => {
     expect(md).toContain('command:gitgress.revealFromBlame');
     expect(md).toContain('command:gitgress.copyBlameHash');
   });
+
+  it('renders an unsaved note-only card without stats or links', () => {
+    const md = buildBlameHoverMarkdown({
+      commitId: '',
+      authorName: 'You',
+      authorTimeUnix: 1,
+      summary: 'Unsaved changes',
+      fullMessage: 'Unsaved changes',
+      additions: 0,
+      deletions: 0,
+      nowMs: 6000,
+      locale: 'en',
+      unsaved: true,
+    });
+    expect(md).toContain('**Unsaved changes**');
+    expect(md).toContain('This change has not been saved yet.');
+    expect(md).toContain('You, 5 seconds ago');
+    expect(md).not.toContain('command:');
+    expect(md).not.toContain('+0 −0');
+    expect(md).not.toContain('This change has not been committed yet.');
+  });
 });

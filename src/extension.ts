@@ -317,6 +317,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const blameHoverProvider = new BlameHoverProvider({
     resolveRepo: blameDeps.resolveRepo,
     getCachedBlame: (fsPath, line0Based) => blameController.getCachedBlame(fsPath, line0Based),
+    getUnsavedBlame: (fsPath, line0Based) => blameController.getUnsavedBlame(fsPath, line0Based),
     commitDetails: (repoRoot, commitId) => blameService.commitDetails(repoRoot, commitId),
     getLocale: blameDeps.getLocale,
   });
