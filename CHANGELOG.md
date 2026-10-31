@@ -7,9 +7,10 @@ All notable changes to GitGress are documented in this file.
 - Lines with uncommitted changes now show a live
   `You, n seconds ago (MM-DD) • Uncommitted changes` annotation and a
   matching hover note instead of no annotation.
-- The inline blame annotation is suppressed while the buffer has unsaved
-  edits and reappears after saving, so it can no longer misattribute lines
-  while the on-disk content and the editor content disagree.
+- Unsaved edits no longer hide the whole file's blame: untouched lines keep
+  their real annotation through a buffer-to-disk line map, and edited lines
+  show a live `You, n seconds ago (MM-DD) • Unsaved changes` note until the
+  file is saved.
 - Blame annotations now refresh after history rewrites (commit, amend,
   rebase, checkout) without requiring a cursor move.
 
