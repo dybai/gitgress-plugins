@@ -2,19 +2,22 @@
 
 All notable changes to GitGress are documented in this file.
 
-## 1.0.31
+## 1.0.33
 
 - Lines with uncommitted changes now show a live
   `You, n seconds ago (MM-DD) • Uncommitted changes` annotation and a
   matching hover note instead of no annotation.
-- The inline blame annotation no longer drifts to the wrong side of the line
-  after edits that delete or shift the decorated line (for example repeated
-  `Ctrl+D`): it is cleared immediately and recomputed for the new content.
 - The inline blame annotation is suppressed while the buffer has unsaved
   edits and reappears after saving, so it can no longer misattribute lines
   while the on-disk content and the editor content disagree.
 - Blame annotations now refresh after history rewrites (commit, amend,
   rebase, checkout) without requiring a cursor move.
+
+## 1.0.31
+
+- The inline blame annotation no longer drifts to the wrong side of the line
+  after edits that delete or shift the decorated line (for example repeated
+  `Ctrl+D`): it is cleared immediately and recomputed for the new content.
 - The Commits view's progress bar is now shared between repository scanning
   and the initial commit load, so it stays visible until commits are actually
   ready instead of disappearing mid-load on slower machines.
