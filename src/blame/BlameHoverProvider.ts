@@ -37,17 +37,30 @@ export class BlameHoverProvider implements vscode.HoverProvider {
     if (blame === undefined) {
       return null;
     }
+    // Note-only cards (uncommitted / unsaved) need no git access at all.
+    if (blame.uncommitted || blame.unsaved) {
+      const noteMarkdown = buildBlameHoverMarkdown({
+        commitId: blame.commitId,
+        authorName: blame.authorName,
+        authorTimeUnix: blame.authorTimeUnix,
+        summary: blame.summary,
+        fullMessage: blame.summary,
+        additions: 0,
+        deletions: 0,
+        nowMs: this.nowMs(),
+        locale: this.deps.getLocale(),
+        uncommitted: blame.uncommitted,
+        unsaved: blame.unsaved,
+      });
+      const noteString = new vscode.MarkdownString(noteMarkdown, true);
+      noteString.isTrusted = true;
+      return new vscode.Hover(noteString);
+    }
     const repoRoot = await this.deps.resolveRepo([document.uri.fsPath]);
     if (repoRoot === null) {
       return null;
     }
-    // The zero-SHA virtual commit and unsaved edits have nothing for
-    // `git show` to reveal; skip the subprocess and render the note-only
-    // card directly.
-    const details =
-      blame.uncommitted || blame.unsaved
-        ? null
-        : await this.deps.commitDetails(repoRoot, blame.commitId);
+    const details = await this.deps.commitDetails(repoRoot, blame.commitId);
     const markdown = buildBlameHoverMarkdown({
       commitId: blame.commitId,
       authorName: blame.authorName,

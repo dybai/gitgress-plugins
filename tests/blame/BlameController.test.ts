@@ -649,6 +649,29 @@ describe('BlameController', () => {
       expect(clean.controller.getUnsavedBlame('D:/repo/src/file.ts', 2)).toBeUndefined();
     });
 
+    it('purges the mapped-line cache when a save lands while real blame is painted', async () => {
+      const editor = makeEditor({ isDirty: true, line: 1 });
+      editor.document.getText = () => ['a', 'b', 'c!', 'd', 'e'].join('\n');
+      const h = makeHarness(makeBlame(), {
+        getActiveEditor: () => editor,
+        readDiskFile: vi.fn(async () => ['a', 'b', 'c', 'd', 'e'].join('\n')),
+      });
+      h.fireSelection();
+      await flushMicrotasks();
+      // Cursor line 1 is mapped → real blame painted and cached.
+      expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 1)).toBeDefined();
+
+      // Save fires while the mapped annotation is still painted (no
+      // document-change event): the cache must not survive the save.
+      editor.document.isDirty = false;
+      h.fireSave({ uri: { fsPath: 'D:/repo/src/file.ts' } });
+
+      expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 1)).toBeUndefined();
+      await flushMicrotasks();
+      // Re-evaluation repaints from a fresh git lookup.
+      expect(lastAppliedOptions(h)).toHaveLength(1);
+    });
+
     it('purges the dirty file cache on any active-document edit', async () => {
       const editor = makeEditor({ line: 2 });
       const h = makeHarness(makeBlame(), { getActiveEditor: () => editor });

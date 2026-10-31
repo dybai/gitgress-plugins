@@ -234,7 +234,7 @@ export class BlameController {
    * no longer describes the line and must be recomputed.
    */
   private handleDocumentSaved(document?: unknown): void {
-    if (this.disposed || (this.lastDecorated !== undefined && !this.paintedUnsaved)) {
+    if (this.disposed) {
       return;
     }
     const info = document as { uri?: { fsPath?: string } } | undefined;
@@ -242,14 +242,18 @@ export class BlameController {
     if (savedFs === undefined) {
       return;
     }
-    const active = this.deps.getActiveEditor();
-    if (
-      active !== undefined &&
-      normalizedFsPath(savedFs) === normalizedFsPath(active.document.uri.fsPath)
-    ) {
-      this.purgeCacheFor(normalizedFsPath(savedFs));
-      this.schedule();
+    const savedKey = normalizedFsPath(savedFs);
+    const decorated = this.lastDecorated;
+    if (decorated !== undefined && savedKey !== normalizedFsPath(decorated.document.uri.fsPath)) {
+      return;
     }
+    // A save invalidates every cached line of the saved document: line
+    // numbers may have shifted while dirty, and VS Code may not deliver a
+    // document-change event for the save at all. Purge unconditionally and
+    // let the debounced re-evaluation repaint.
+    this.paintedUnsaved = false;
+    this.purgeCacheFor(savedKey);
+    this.schedule();
   }
 
   private purgeCacheFor(normalizedKey: string): void {

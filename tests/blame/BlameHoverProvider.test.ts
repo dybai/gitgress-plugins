@@ -60,6 +60,7 @@ describe('BlameHoverProvider', () => {
     );
     expect(hover).not.toBeNull();
     expect(deps.commitDetails).not.toHaveBeenCalled();
+    expect(deps.resolveRepo).not.toHaveBeenCalled();
     const markdown = (hover!.contents as { value: string }).value;
     expect(markdown).toContain('This change has not been committed yet.');
     expect(markdown).not.toContain('command:');
@@ -73,6 +74,8 @@ describe('BlameHoverProvider', () => {
       { line: 2 } as never,
     );
     expect(hover).not.toBeNull();
+    expect(deps.resolveRepo).toHaveBeenCalledTimes(1);
+    expect(deps.resolveRepo).toHaveBeenCalledWith([FS_PATH]);
     expect(deps.commitDetails).toHaveBeenCalledTimes(1);
     expect(deps.commitDetails).toHaveBeenCalledWith('D:/repo', 'a'.repeat(40));
     expect(deps.getUnsavedBlame).not.toHaveBeenCalled();
@@ -109,6 +112,7 @@ describe('BlameHoverProvider', () => {
     expect(hover).not.toBeNull();
     expect(deps.getUnsavedBlame).toHaveBeenCalledWith(FS_PATH, 2);
     expect(deps.commitDetails).not.toHaveBeenCalled();
+    expect(deps.resolveRepo).not.toHaveBeenCalled();
     const markdown = (hover!.contents as { value: string }).value;
     expect(markdown).toContain('This change has not been saved yet.');
     expect(markdown).not.toContain('command:');

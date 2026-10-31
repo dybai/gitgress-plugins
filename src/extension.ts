@@ -307,7 +307,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     getActiveEditor: () => vscode.window.activeTextEditor,
     readDiskFile: async (fsPath: string): Promise<string | null> => {
       try {
-        return await fs.promises.readFile(fsPath, 'utf8');
+        const text = await fs.promises.readFile(fsPath, 'utf8');
+        // VS Code keeps the BOM in the buffer; the raw read strips it. Drop it
+        // here too so an untouched BOM'd file does not diff as edited.
+        return text.replace(/^\uFEFF/, '');
       } catch {
         return null;
       }
