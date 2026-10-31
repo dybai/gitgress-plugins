@@ -5,6 +5,8 @@ export type LineBlame = {
   summary: string;
   /** True for git's zero-SHA "Not Committed Yet" virtual commit. */
   uncommitted: boolean;
+  /** True for controller-synthesized not-yet-saved lines (no git record). */
+  unsaved: boolean;
 };
 
 const ZERO = '0'.repeat(40);
@@ -52,7 +54,15 @@ export function parseBlamePorcelain(stdout: string): LineBlame | null {
       authorTimeUnix,
       summary: 'Uncommitted changes',
       uncommitted: true,
+      unsaved: false,
     };
   }
-  return { commitId, authorName, authorTimeUnix, summary, uncommitted: false };
+  return {
+    commitId,
+    authorName,
+    authorTimeUnix,
+    summary,
+    uncommitted: false,
+    unsaved: false,
+  };
 }

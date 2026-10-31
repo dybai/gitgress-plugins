@@ -13,6 +13,7 @@ function makeBlame(overrides: Partial<LineBlame> = {}): LineBlame {
     authorTimeUnix: 1000,
     summary: 'feat: thing',
     uncommitted: false,
+    unsaved: false,
     ...overrides,
   };
 }

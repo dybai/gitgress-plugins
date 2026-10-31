@@ -356,6 +356,7 @@ export class BlameController {
             authorTimeUnix: NaN,
             summary: '',
             uncommitted: false,
+            unsaved: false,
           },
           tick: requestId,
         });

@@ -44,6 +44,7 @@ describe('parseBlamePorcelain', () => {
       authorTimeUnix: 1793245396,
       summary: 'feat: add copyCommitHash webview message',
       uncommitted: false,
+      unsaved: false,
     });
   });
 
@@ -58,6 +59,7 @@ describe('parseBlamePorcelain', () => {
       authorTimeUnix: 1793381703,
       summary: 'Uncommitted changes',
       uncommitted: true,
+      unsaved: false,
     });
   });
 
@@ -67,5 +69,25 @@ describe('parseBlamePorcelain', () => {
       .filter((line) => !line.startsWith('author-time '))
       .join('\n');
     expect(parseBlamePorcelain(noTime)).toBeNull();
+  });
+
+  it('marks parsed records as not unsaved', () => {
+    expect(parseBlamePorcelain(SAMPLE)).toMatchObject({ unsaved: false });
+    const uncommitted = [
+      `${'0'.repeat(40)} 1 1 2`,
+      'author Not Committed Yet',
+      'author-mail <not.committed.yet>',
+      'author-time 1793381703',
+      'author-tz +0800',
+      'committer Not Committed Yet',
+      'committer-mail <not.committed.yet>',
+      'committer-time 1793381703',
+      'committer-tz +0800',
+      'summary Version of foo.ts from foo.ts',
+      'filename foo.ts',
+      '\tconst x = 1;',
+      '',
+    ].join('\n');
+    expect(parseBlamePorcelain(uncommitted)).toMatchObject({ unsaved: false });
   });
 });
