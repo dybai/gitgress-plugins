@@ -355,6 +355,17 @@ describe('BlameController', () => {
     expect(h.controller.getCachedBlame('D:/repo/src/other.ts', 2)).toBeUndefined();
   });
 
+  it('clears the whole blame cache on clearBlameCache', async () => {
+    const h = makeHarness(makeBlame());
+    h.fireSelection();
+    await flushMicrotasks();
+    expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 2)).toBeDefined();
+
+    h.controller.clearBlameCache();
+
+    expect(h.controller.getCachedBlame('D:/repo/src/file.ts', 2)).toBeUndefined();
+  });
+
   it('hides the annotation when focus leaves text editors', async () => {
     let active: ReturnType<typeof makeEditor> | undefined = makeEditor();
     const h = makeHarness(makeBlame(), { getActiveEditor: () => active });

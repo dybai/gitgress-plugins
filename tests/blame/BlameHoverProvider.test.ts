@@ -27,6 +27,7 @@ function makeDeps(blame: LineBlame | undefined) {
     getUnsavedBlame: vi.fn(() => undefined),
     commitDetails: vi.fn(async () => null),
     getLocale: () => 'en',
+    shouldShow: vi.fn(() => true),
     nowMs: () => 6000,
   } satisfies BlameHoverProviderDeps & Record<string, unknown> as BlameHoverProviderDeps;
 }
@@ -127,5 +128,20 @@ describe('BlameHoverProvider', () => {
     );
     expect(hover).toBeNull();
     expect(deps.getUnsavedBlame).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns null when shouldShow is false without consulting the cache', async () => {
+    const deps = makeDeps(makeBlame());
+    (deps.shouldShow as ReturnType<typeof vi.fn>).mockReturnValue(false);
+    const provider = new BlameHoverProvider(deps);
+    const hover = await provider.provideHover(
+      { uri: { fsPath: FS_PATH } } as never,
+      { line: 2 } as never,
+    );
+    expect(hover).toBeNull();
+    expect(deps.getCachedBlame).not.toHaveBeenCalled();
+    expect(deps.getUnsavedBlame).not.toHaveBeenCalled();
+    expect(deps.resolveRepo).not.toHaveBeenCalled();
+    expect(deps.commitDetails).not.toHaveBeenCalled();
   });
 });

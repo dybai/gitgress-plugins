@@ -10,6 +10,8 @@ export type BlameHoverProviderDeps = {
   getUnsavedBlame: (fsPath: string, line0Based: number) => LineBlame | undefined;
   commitDetails: (repoRoot: string, commitId: string) => Promise<CommitDetails | null>;
   getLocale: () => string;
+  /** Synchronous render gate: false suppresses the hover entirely. */
+  shouldShow: () => boolean;
   nowMs?: () => number;
 };
 
@@ -28,6 +30,9 @@ export class BlameHoverProvider implements vscode.HoverProvider {
     document: vscode.TextDocument,
     position: vscode.Position,
   ): Promise<vscode.Hover | null> {
+    if (!this.deps.shouldShow()) {
+      return null;
+    }
     let blame = this.deps.getCachedBlame(document.uri.fsPath, position.line);
     if (blame === undefined) {
       // Dirty-buffer edited lines have no cached commit; the controller

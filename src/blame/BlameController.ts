@@ -124,6 +124,17 @@ export class BlameController {
     this.schedule();
   }
 
+  /**
+   * Drop every cached blame record (and the dirty-line map feeding the
+   * unsaved path). Called when the render gate turns off so the hover
+   * provider cannot serve stale records for lines the cursor visited
+   * earlier.
+   */
+  clearBlameCache(): void {
+    this.cache.clear();
+    this.lastDirtyMap = undefined;
+  }
+
   dispose(): void {
     this.disposed = true;
     if (this.pending !== undefined) {

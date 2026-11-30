@@ -2,6 +2,13 @@
 
 All notable changes to GitGress are documented in this file.
 
+## 1.0.35
+
+- The blame hover popup no longer appears after the inline blame annotation
+  is disabled (`gitgress.editorBlame.enabled`) or deferred to GitLens on
+  conflict: cached blame records are dropped when the gate turns off, and the
+  hover re-checks the gate on every request.
+
 ## 1.0.34
 
 - Lines with uncommitted changes now show a live

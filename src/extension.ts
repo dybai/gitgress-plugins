@@ -9,7 +9,7 @@ import {
 } from './blame/BlameController';
 import { BlameHoverProvider } from './blame/BlameHoverProvider';
 import { BlameService } from './blame/BlameService';
-import { conflictModeForChoice, detectConflictingAnnotation } from './blame/conflictPolicy';
+import { conflictModeForChoice, detectConflictingAnnotation, shouldRenderBlame } from './blame/conflictPolicy';
 import { lineEndCharacter } from './blame/decorationAnchor';
 import { registerOpenFileDiff } from './commands/openFileDiff';
 import { refreshRepository, gitErrorMessage } from './commands/refresh';
@@ -316,11 +316,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     },
   };
+  // Same predicate the controller gates annotation rendering with; the hover
+  // gate never triggers the conflict ask dialog (mode `ask` behaves as show).
+  const renderGate = (): boolean =>
+    shouldRenderBlame(
+      blameDeps.getEnabled(),
+      blameDeps.getConflictMode(),
+      blameDeps.detectConflict(),
+    );
   const blameController = new BlameController(blameDeps);
   const blameHoverProvider = new BlameHoverProvider({
     resolveRepo: blameDeps.resolveRepo,
     getCachedBlame: (fsPath, line0Based) => blameController.getCachedBlame(fsPath, line0Based),
     getUnsavedBlame: (fsPath, line0Based) => blameController.getUnsavedBlame(fsPath, line0Based),
+    shouldShow: renderGate,
     commitDetails: (repoRoot, commitId) => blameService.commitDetails(repoRoot, commitId),
     getLocale: blameDeps.getLocale,
   });
@@ -492,6 +501,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         event.affectsConfiguration('gitgress.editorBlame') ||
         event.affectsConfiguration('gitlens.currentLine')
       ) {
+        if (!renderGate()) {
+          // The gate just turned off (enabled=false, or a conflict resolved
+          // to defer): stale cached blame must not keep feeding the hover
+          // popup, so drop it before the debounced repaint.
+          blameController.clearBlameCache();
+        }
         blameController.refresh();
       }
     }),
